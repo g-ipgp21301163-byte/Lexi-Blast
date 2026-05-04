@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LEXI-STRIKE: SONIC OVERDRIVE</title>
+    <style>
+        :root { --neon: #00f2ff; --danger: #ff0055; --gold: #ffcc00; }
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', sans-serif; background: #020205; color: #fff; display: flex; justify-content: center; align-items: center; height: 100vh; cursor: none; }
+        #game-viewport { position: relative; width: 900px; height: 600px; background: #000; border: 3px solid var(--neon); border-radius: 10px; overflow: hidden; }
+        #stars { position: absolute; width: 100%; height: 100%; background: url('https://www.transparenttextures.com/patterns/stardust.png'); opacity: 0.3; animation: scroll 20s linear infinite; }
+        @keyframes scroll { from { background-position: 0 0; } to { background-position: 0 1000px; } }
+        .overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.95); z-index: 1000; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; cursor: auto; }
+        input { background: #000; border: 2px solid var(--neon); color: #fff; padding: 15px; font-size: 20px; text-align: center; border-radius: 5px; margin: 20px; outline: none; }
+        button { background: var(--neon); color: #000; border: none; padding: 15px 40px; font-size: 20px; font-weight: bold; cursor: pointer; border-radius: 5px; text-transform: uppercase; }
+        button:hover { background: #fff; box-shadow: 0 0 20px var(--neon); }
+        #hud { position: absolute; top: 0; width: 100%; height: 60px; display: flex; justify-content: space-between; align-items: center; padding: 0 20px; box-sizing: border-box; border-bottom: 1px solid var(--neon); background: rgba(0,0,0,0.8); z-index: 100; }
+        #player-ship { position: absolute; width: 40px; height: 50px; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 50; }
+        .ship-body { width: 0; height: 0; border-left: 20px solid transparent; border-right: 20px solid transparent; border-bottom: 50px solid var(--neon); filter: drop-shadow(0 0 10px var(--neon)); }
+        .laser { position: absolute; width: 4px; height: 20px; background: #fff; box-shadow: 0 0 10px #fff; z-index: 40; }
+        .word-target { position: absolute; min-width: 100px; padding: 10px; background: rgba(255,255,255,0.05); border: 2px solid #fff; border-radius: 20px; text-align: center; font-weight: bold; font-size: 14px; color: #fff; transition: transform 0.1s; }
+        #flash { position: absolute; inset: 0; pointer-events: none; z-index: 2000; opacity: 0; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div id="game-viewport">
+    <div id="stars"></div>
+    <div id="flash"></div>
+
+    <div id="start-screen" class="overlay">
+        <h1 style="color:var(--neon); font-size: 50px; margin:0; letter-spacing: 5px;">LEXI-STRIKE</h1>
+        <p style="color:var(--gold)">READY YOUR WEAPONS, PILOT</p>
+        <input type="text" id="name-input" placeholder="ENTER NAME" maxlength="12">
+        <button onclick="startGame()">ENGAGE ENGINE</button>
+    </div>
+
+    <div id="death-screen" class="overlay hidden">
+        <h1 style="color:var(--danger); font-size: 40px;">MISSION FAILED</h1>
+        <p id="final-score" style="font-size: 24px; color: #fff;"></p>
+        <button onclick="location.reload()">RE-INITIALIZE (PLAY AGAIN)</button>
+    </div>
+
+    <div id="hud">
+        <div id="hud-name">PILOT: ---</div>
+        <div style="text-align: center;">TARGET: <span id="target-word" style="color:var(--neon); font-weight:900; font-size:24px;">READY</span></div>
+        <div>SCORE: <span id="hud-score">0</span> | SHIELDS: <span id="hud-lives">3</span></div>
+    </div>
+
+    <div id="player-ship"><div class="ship-body"></div></div>
+    <div id="play-area"></div>
+</div>
+
+<script>
+    const levels = [
+        { b: "HAPPY", s: ["JOYFUL", "GLAD"], d: ["SAD", "ANGRY"] },
+        { b: "STRONG", s: ["TOUGH", "MIGHTY"], d: ["WEAK", "SOFT"] },
+        { b: "FAST", s: ["RAPID", "SWIFT"], d: ["SLOW", "LAZY"] },
+        { b: "SMART", s: ["CLEVER", "BRIGHT"], d: ["DULL", "SILLY"] }
+    ];
+
+    let score = 0, lives = 3, currentLevel = 0, found = 0, active = false, shipX = 450;
+    let audio;
+
+    const viewport = document.getElementById('game-viewport');
+    const ship = document.getElementById('player-ship');
+    const playArea = document.getElementById('play-area');
+
+    // Controls
+    viewport.onmousemove = (e) => {
+        if(!active) return;
+        const rect = viewport.getBoundingClientRect();
+        shipX = e.clientX - rect.left;
+        ship.style.left = shipX + "px";
+    };
+
+    // MUSIC ENGINE
+    function startMusic() {
+        audio = new (window.AudioContext || window.webkitAudioContext)();
+        
+        const playNote = (freq, time, type = 'triangle', vol = 0.03) => {
+            const osc = audio.createOscillator();
+            const gain = audio.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, time);
+            gain.gain.setValueAtTime(vol, time);
+            gain.gain.exponentialRampToValueAtTime(0.001, time + 0.5);
+            osc.connect(gain); gain.connect(audio.destination);
+            osc.start(time); osc.stop(time + 0.5);
+        };
+
+        let step = 0;
+        const sequence = [110, 110, 130, 110, 146, 110, 130, 123]; // Space Bassline
+        setInterval(() => {
+            if(active) {
+                playNote(sequence[step % sequence.length], audio.currentTime);
+                step++;
+            }
+        }, 400);
+    }
+
+    function playSfx(f, t, v, d) {
+        if(!audio) return;
+        const o = audio.createOscillator();
+        const g = audio.createGain();
+        o.type = t; o.frequency.value = f;
+        g.gain.setValueAtTime(v, audio.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.01, audio.currentTime + d);
+        o.connect(g); g.connect(audio.destination);
+        o.start(); o.stop(audio.currentTime + d);
+    }
+
+    function startGame() {
+        const name = document.getElementById('name-input').value.trim();
+        if(!name) { alert("PILOT NAME REQUIRED!"); return; }
+        
+        document.getElementById('hud-name').innerText = "PILOT: " + name.toUpperCase();
+        document.getElementById('start-screen').classList.add('hidden');
+        
+        startMusic();
+        active = true;
+        setInterval(() => { if(active) fireLaser(); }, 350);
+        loadLevel();
+    }
+
+    function fireLaser() {
+        const laser = document.createElement('div');
+        laser.className = 'laser';
+        laser.style.left = shipX + "px";
+        laser.style.bottom = "75px";
+        playArea.appendChild(laser);
+        playSfx(1200, 'sine', 0.05, 0.1);
+
+        let y = 75;
+        const move = setInterval(() => {
+            y += 12;
+            laser.style.bottom = y + "px";
+            const targets = document.querySelectorAll('.word-target');
+            targets.forEach(t => {
+                if (isColliding(laser, t)) {
+                    laser.remove(); clearInterval(move); hitTarget(t);
+                }
+            });
+            if(y > 600) { laser.remove(); clearInterval(move); }
+        }, 16);
+    }
+
+    function isColliding(a, b) {
+        const r1 = a.getBoundingClientRect(); const r2 = b.getBoundingClientRect();
+        return !(r1.right < r2.left || r1.left > r2.right || r1.bottom < r2.top || r1.top > r2.bottom);
+    }
+
+    function loadLevel() {
+        if(currentLevel >= levels.length) {
+            active = false; alert("MISSION COMPLETE! YOU SAVED THE LANGUAGE!");
+            location.reload(); return;
+        }
+        playArea.innerHTML = ''; found = 0;
+        document.getElementById('target-word').innerText = levels[currentLevel].b;
+        const words = [...levels[currentLevel].s.map(t => ({t, c:true})), ...levels[currentLevel].d.map(t => ({t, c:false}))].sort(() => Math.random() - 0.5);
+        words.forEach((w, i) => { setTimeout(() => { if(active) spawn(w); }, i * 1800); });
+    }
+
+    function spawn(obj) {
+        const el = document.createElement('div');
+        el.className = 'word-target'; el.innerText = obj.t; el.isCorrect = obj.c;
+        el.style.left = (Math.random() * 700 + 100) + "px"; el.style.top = "60px";
+        playArea.appendChild(el);
+
+        let y = 60;
+        const move = setInterval(() => {
+            if(!active) { clearInterval(move); return; }
+            y += 1.2; el.style.top = y + "px";
+            if (y > 550) {
+                clearInterval(move);
+                if(el.isCorrect && el.parentNode) { lives--; updateHUD(); flash('red'); }
+                el.remove();
+            }
+        }, 16);
+        el.interval = move;
+    }
+
+    function hitTarget(el) {
+        if(el.isCorrect) {
+            playSfx(900, 'sine', 0.1, 0.2); score += 150; found++;
+            if(found === 2) { currentLevel++; setTimeout(loadLevel, 1000); }
+        } else {
+            playSfx(100, 'sawtooth', 0.2, 0.3); lives--; flash('orange');
+        }
+        clearInterval(el.interval); el.remove(); updateHUD();
+    }
+
+    function flash(c) {
+        const f = document.getElementById('flash');
+        f.style.background = c; f.style.opacity = "0.5";
+        setTimeout(() => f.style.opacity = "0", 150);
+    }
+
+    function updateHUD() {
+        document.getElementById('hud-score').innerText = score;
+        document.getElementById('hud-lives').innerText = lives;
+        if(lives <= 0) {
+            active = false;
+            document.getElementById('death-screen').classList.remove('hidden');
+            document.getElementById('final-score').innerText = "FINAL SCORE: " + score;
+        }
+    }
+</script>
+</body>
+</html>
